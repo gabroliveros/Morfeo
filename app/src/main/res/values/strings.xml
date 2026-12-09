@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Morfeo</string>
+    <string name="report_error">Error</string>
+    <string name="report_read_error">No se pudo leer el reporte: %1$s</string>
+    <plurals name="report_count">
+        <item quantity="one">%1$d evento</item>
+        <item quantity="other">%1$d eventos</item>
+    </plurals>
+</resources>
