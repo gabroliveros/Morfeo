@@ -76,6 +76,11 @@ public final class MainActivity extends Activity {
         NotificationHelper.createChannels(this);
         setContentView(createScreen());
         refreshScreen();
+        try {
+            UpdateScheduler.ensureScheduled(this);
+        } catch (IllegalStateException | SecurityException error) {
+            showStatus("No se pudo programar la búsqueda de actualizaciones: " + error.getMessage());
+        }
     }
 
     @Override
@@ -472,8 +477,8 @@ public final class MainActivity extends Activity {
         pendingExport = clip;
         Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         create.addCategory(Intent.CATEGORY_OPENABLE);
-        create.setType("audio/wav");
-        create.putExtra(Intent.EXTRA_TITLE, "Morfeo-" + clip.timestamp + "-" + clip.kind.toLowerCase(Locale.ROOT) + ".wav");
+        create.setType("audio/mp4");
+        create.putExtra(Intent.EXTRA_TITLE, "Morfeo-" + clip.timestamp + "-" + clip.kind.toLowerCase(Locale.ROOT) + ".m4a");
         startActivityForResult(create, REQUEST_EXPORT);
     }
 
@@ -495,7 +500,7 @@ public final class MainActivity extends Activity {
                 if (output == null) {
                     throw new IOException("No se pudo abrir el destino elegido.");
                 }
-                new EncryptedClipStore(this).exportWav(clip, output);
+                new EncryptedClipStore(this).exportM4a(this, clip, output);
                 runOnUiThread(() -> Toast.makeText(this, "Grabación guardada donde elegiste.", Toast.LENGTH_SHORT).show());
             } catch (IOException | GeneralSecurityException error) {
                 runOnUiThread(() -> showStatus("No se pudo guardar el fragmento: " + error.getMessage()));

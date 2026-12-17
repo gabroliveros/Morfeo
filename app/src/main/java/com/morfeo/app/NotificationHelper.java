@@ -12,6 +12,8 @@ final class NotificationHelper {
     private static final String CHANNEL_REPORTS = "reports";
     static final int MONITORING_ID = 101;
     private static final int REPORT_ID = 102;
+    private static final int UPDATE_ID = 103;
+    static final String EXTRA_UPDATE_DOWNLOAD_ID = "update_download_id";
 
     private NotificationHelper() {
     }
@@ -25,6 +27,10 @@ final class NotificationHelper {
         manager.createNotificationChannel(new NotificationChannel(
                 CHANNEL_REPORTS,
                 "Avisos de Morfeo",
+                NotificationManager.IMPORTANCE_DEFAULT));
+        manager.createNotificationChannel(new NotificationChannel(
+                "updates",
+                "Actualizaciones",
                 NotificationManager.IMPORTANCE_DEFAULT));
     }
 
@@ -41,6 +47,28 @@ final class NotificationHelper {
     static void showStartRequired(Context context, String message) {
         notify(context, REPORT_ID, build(context, CHANNEL_REPORTS, "Morfeo necesita que lo abras",
                 message, false));
+    }
+
+    static void showUpdateReady(Context context, long downloadId) {
+        Intent install = new Intent(context, UpdateInstallActivity.class)
+                .putExtra(EXTRA_UPDATE_DOWNLOAD_ID, downloadId);
+        PendingIntent installIntent = PendingIntent.getActivity(
+                context, UPDATE_ID, install,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification notification = new Notification.Builder(context, "updates")
+                .setSmallIcon(R.drawable.ic_morfeo)
+                .setContentTitle("Actualización de Morfeo lista")
+                .setContentText("Toca para revisar e instalar la nueva versión.")
+                .setContentIntent(installIntent)
+                .setAutoCancel(true)
+                .build();
+        notify(context, UPDATE_ID, notification);
+    }
+
+    static void showUpdateFailure(Context context) {
+        notify(context, UPDATE_ID, build(
+                context, CHANNEL_REPORTS, "No se pudo descargar la actualización de Morfeo",
+                "Comprueba tu conexión e inténtalo más tarde.", false));
     }
 
     static void removeMonitoring(Context context) {
