@@ -76,11 +76,6 @@ public final class MainActivity extends Activity {
         NotificationHelper.createChannels(this);
         setContentView(createScreen());
         refreshScreen();
-        try {
-            UpdateScheduler.ensureScheduled(this);
-        } catch (IllegalStateException | SecurityException error) {
-            showStatus("No se pudo programar la búsqueda de actualizaciones: " + error.getMessage());
-        }
     }
 
     @Override
