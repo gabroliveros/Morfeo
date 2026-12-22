@@ -136,9 +136,9 @@ final class EncryptedClipStore {
         return output.toByteArray();
     }
 
-    synchronized void exportM4a(Context context, AudioClip clip, OutputStream output)
+    synchronized void exportAac(AudioClip clip, OutputStream output)
             throws IOException, GeneralSecurityException {
-        AudioExporter.exportM4a(context, readWav(clip), output);
+        AudioExporter.exportAac(readWav(clip), output);
     }
 
     synchronized void deleteAll() throws IOException {

@@ -14,8 +14,13 @@ import android.os.IBinder;
 
 import java.io.IOException;
 import java.security.GeneralSecurityException;
+import java.util.Calendar;
 
 public final class SleepMonitorService extends Service {
+    static final String ACTION_SCHEDULE = "com.morfeo.app.action.SCHEDULE_MONITORING";
+    static final String ACTION_START = "com.morfeo.app.action.START_MONITORING";
+    static final String ACTION_END = "com.morfeo.app.action.END_MONITORING";
+    static final String EXTRA_CLEAR_PREVIOUS_CLIPS = "clear_previous_clips";
     private static final int SAMPLE_RATE = 16000;
     private static final int FRAME_SAMPLES = 2048;
     static volatile boolean isCapturing;
@@ -23,6 +28,7 @@ public final class SleepMonitorService extends Service {
     private volatile AudioRecord audioRecord;
     private Thread captureThread;
     private int savedCount;
+    private boolean foregroundStarted;
 
     @Override
     public void onCreate() {
@@ -32,14 +38,71 @@ public final class SleepMonitorService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && "STOP".equals(intent.getAction())) {
+        String action = intent == null ? null : intent.getAction();
+        ScheduleStore scheduleStore = new ScheduleStore(this);
+
+        if (ACTION_END.equals(action)) {
+            boolean wasRecording = recording;
+            stopCapture();
+            if (scheduleStore.isScheduleEnabled()) {
+                if (!startForegroundIfNeeded(true)) {
+                    return START_NOT_STICKY;
+                }
+                return START_STICKY;
+            }
+            if (!wasRecording) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            return START_STICKY;
+        }
+
+        if (ACTION_SCHEDULE.equals(action) && !scheduleStore.isScheduleEnabled()) {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (recording) {
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            NotificationHelper.showStartRequired(this, "Concede el permiso de micrófono para iniciar.");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!startForegroundIfNeeded(scheduleStore.isScheduleEnabled())) {
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_SCHEDULE.equals(action)) {
+            NotificationHelper.updateMonitoring(
+                    this,
+                    recording
+                            ? NotificationHelper.monitoring(this)
+                            : NotificationHelper.scheduledStandby(this));
             return START_STICKY;
         }
-        Notification notification = NotificationHelper.monitoring(this);
+        if (intent == null) {
+            if (!scheduleStore.isScheduleEnabled()) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            if (isInsideSchedule(scheduleStore)) {
+                startCapture(false);
+            } else {
+                NotificationHelper.updateMonitoring(
+                        this, NotificationHelper.scheduledStandby(this));
+            }
+        } else {
+            startCapture(intent.getBooleanExtra(EXTRA_CLEAR_PREVIOUS_CLIPS, true));
+        }
+        return START_STICKY;
+    }
+
+    private boolean startForegroundIfNeeded(boolean scheduled) {
+        if (foregroundStarted) {
+            return true;
+        }
+        Notification notification = scheduled
+                ? NotificationHelper.scheduledStandby(this)
+                : NotificationHelper.monitoring(this);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 startForeground(
@@ -52,29 +115,51 @@ public final class SleepMonitorService extends Service {
         } catch (IllegalStateException | SecurityException error) {
             NotificationHelper.showStartRequired(
                     this,
-                    "Android no permitió activar el micrófono en segundo plano. Abre Morfeo para comenzar.");
+                    "Android no pudo preparar el monitoreo. Abre Morfeo y vuelve a activar el horario.");
             stopSelf();
-            return START_NOT_STICKY;
+            return false;
         }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            stopForeground(true);
-            NotificationHelper.showStartRequired(this, "Concede el permiso de micrófono para iniciar.");
-            stopSelf();
-            return START_NOT_STICKY;
-        }
+        foregroundStarted = true;
+        return true;
+    }
 
+    private void startCapture(boolean clearPreviousClips) {
+        if (recording) {
+            return;
+        }
         try {
             EncryptedClipStore clipStore = new EncryptedClipStore(this);
-            clipStore.deleteAll();
+            if (clearPreviousClips) {
+                clipStore.deleteAll();
+            }
             savedCount = 0;
             recording = true;
             isCapturing = true;
+            NotificationHelper.updateMonitoring(this, NotificationHelper.monitoring(this));
             captureThread = new Thread(() -> capture(clipStore), "MorfeoAudioCapture");
             captureThread.start();
         } catch (IOException error) {
             failBeforeCapture("No se pudo preparar el almacenamiento privado: " + error.getMessage());
         }
-        return START_NOT_STICKY;
+    }
+
+    private static boolean isInsideSchedule(ScheduleStore store) {
+        Calendar now = Calendar.getInstance();
+        int minuteOfDay = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        return ScheduleWindow.isActive(
+                store.getStartMinute(), store.getEndMinute(), minuteOfDay);
+    }
+
+    private void stopCapture() {
+        recording = false;
+        AudioRecord recorder = audioRecord;
+        if (recorder != null) {
+            try {
+                recorder.stop();
+            } catch (IllegalStateException ignored) {
+                // The capture thread may already have stopped the recorder.
+            }
+        }
     }
 
     private void capture(EncryptedClipStore clipStore) {
@@ -131,22 +216,38 @@ public final class SleepMonitorService extends Service {
             if (recorder != null) {
                 recorder.release();
             }
-            NotificationHelper.removeMonitoring(this);
+            boolean scheduled = new ScheduleStore(this).isScheduleEnabled();
+            if (scheduled) {
+                NotificationHelper.updateMonitoring(
+                        this, NotificationHelper.scheduledStandby(this));
+            } else {
+                NotificationHelper.removeMonitoring(this);
+                stopForeground(true);
+                foregroundStarted = false;
+                stopSelf();
+            }
             if (failure == null) {
                 NotificationHelper.showReportReady(this, savedCount + " fragmento(s) cifrado(s) disponibles para revisar.");
             } else {
                 NotificationHelper.showStartRequired(this, failure);
             }
-            stopSelf();
         }
     }
 
     private void failBeforeCapture(String message) {
         recording = false;
         isCapturing = false;
-        stopForeground(true);
+        if (new ScheduleStore(this).isScheduleEnabled()) {
+            NotificationHelper.updateMonitoring(
+                    this, NotificationHelper.scheduledStandby(this));
+        } else {
+            stopForeground(true);
+            foregroundStarted = false;
+        }
         NotificationHelper.showStartRequired(this, message);
-        stopSelf();
+        if (!new ScheduleStore(this).isScheduleEnabled()) {
+            stopSelf();
+        }
     }
 
     @Override
@@ -163,7 +264,11 @@ public final class SleepMonitorService extends Service {
         if (captureThread == null) {
             isCapturing = false;
         }
-        stopForeground(true);
+        if (foregroundStarted) {
+            stopForeground(true);
+            foregroundStarted = false;
+        }
+        NotificationHelper.removeMonitoring(this);
         super.onDestroy();
     }
 

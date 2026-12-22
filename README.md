@@ -10,14 +10,16 @@ Morfeo es una app Android nativa que analiza audio localmente y guarda únicamen
 - Los fragmentos se cifran con AES-GCM mediante una clave de Android Keystore distinta por noche y se guardan en el almacenamiento privado de la app.
 - El respaldo en la nube y la transferencia del dispositivo están desactivados para los datos de Morfeo.
 - Al comenzar una nueva noche o borrar el reporte, se destruye la clave anterior y se eliminan los fragmentos internos. Android administra el almacenamiento flash y no permite garantizar la sobreescritura física de bloques.
-- «Guardar» exporta una copia M4A/AAC sin cifrar únicamente al destino elegido por la persona usuaria. El audio interno continúa cifrado; durante la exportación se usa un archivo temporal privado que se elimina al terminar.
+- «Guardar» exporta una copia AAC (`.aac`) sin cifrar únicamente al destino elegido por la persona usuaria. El audio interno continúa cifrado.
 - No se solicitan permisos de Internet, contactos ni almacenamiento general.
 
 ## Detección y límites de Android
 
 El detector es una heurística acústica ligera, no un modelo médico ni un reconocedor de voz. Puede omitir sonidos o confundir otros sonidos con voz/ronquidos; el reporte no sirve para diagnosticar trastornos del sueño.
 
-Al activar el horario, Morfeo programa automáticamente el inicio y el fin, y solo guarda audio que el detector clasifica como voz o ronquido. Android exige que el micrófono funcione mediante un servicio en primer plano y puede impedir que una alarma inicie un servicio de micrófono mientras la app está en segundo plano; ningún ajuste de la app puede saltarse esa restricción del sistema. Morfeo muestra un aviso si Android bloquea el inicio. El horario también requiere conceder el acceso especial de alarmas exactas en Ajustes y puede depender de las restricciones de batería del fabricante.
+Al activar el horario, Morfeo prepara un servicio visible de Android mientras la app está abierta; la notificación indica que el micrófono sigue apagado. Las alarmas abren la captura a la hora de inicio y la detienen a la hora de fin. El detector solo guarda audio clasificado como voz o ronquido. El horario requiere conceder el acceso especial de alarmas exactas en Ajustes y permitir que el fabricante ejecute Morfeo en segundo plano. Si el teléfono se reinicia, abre Morfeo una vez para volver a preparar el servicio.
+
+En teléfonos Tecno, configura Morfeo como aplicación permitida para el inicio automático y sin restricciones de batería, si esos controles aparecen en Ajustes. Si Android detiene el servicio o revoca el permiso del micrófono, el sistema puede impedir el inicio desde la alarma.
 
 ## Compilar
 

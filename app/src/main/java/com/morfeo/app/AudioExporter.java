@@ -1,13 +1,9 @@
 package com.morfeo.app;
 
-import android.content.Context;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
-import android.media.MediaMuxer;
 
-import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
@@ -21,7 +17,7 @@ final class AudioExporter {
     private AudioExporter() {
     }
 
-    static void exportM4a(Context context, byte[] wav, OutputStream output) throws IOException {
+    static void exportAac(byte[] wav, OutputStream output) throws IOException {
         if (wav.length <= WAV_HEADER_SIZE
                 || wav[0] != 'R' || wav[1] != 'I' || wav[2] != 'F' || wav[3] != 'F'
                 || wav[8] != 'W' || wav[9] != 'A' || wav[10] != 'V' || wav[11] != 'E'
@@ -37,28 +33,12 @@ final class AudioExporter {
             throw new IOException("El fragmento está vacío.");
         }
 
-        File temporary = File.createTempFile("morfeo-export-", ".m4a", context.getCacheDir());
-        try {
-            encode(wav, sampleCount, temporary);
-            try (FileInputStream input = new FileInputStream(temporary)) {
-                byte[] buffer = new byte[8192];
-                int count;
-                while ((count = input.read(buffer)) != -1) {
-                    output.write(buffer, 0, count);
-                }
-            }
-        } finally {
-            if (temporary.exists() && !temporary.delete()) {
-                throw new IOException("No se pudo limpiar el archivo temporal de audio.");
-            }
-        }
+        encode(wav, sampleCount, output);
     }
 
-    private static void encode(byte[] wav, int sampleCount, File destination) throws IOException {
+    private static void encode(byte[] wav, int sampleCount, OutputStream output) throws IOException {
         MediaCodec encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
-        MediaMuxer muxer = null;
         boolean encoderStarted = false;
-        boolean muxerStarted = false;
         try {
             MediaFormat format = MediaFormat.createAudioFormat(
                     MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1);
@@ -68,12 +48,11 @@ final class AudioExporter {
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             encoder.start();
             encoderStarted = true;
-            muxer = new MediaMuxer(destination.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
-            int trackIndex = -1;
             int sampleOffset = 0;
             boolean inputEnded = false;
             boolean outputEnded = false;
+            boolean outputFormatChanged = false;
             MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
             while (!outputEnded) {
                 if (!inputEnded) {
@@ -110,12 +89,10 @@ final class AudioExporter {
 
                 int outputIndex = encoder.dequeueOutputBuffer(bufferInfo, 10000);
                 if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    if (muxerStarted) {
+                    if (outputFormatChanged) {
                         throw new IOException("El formato del codificador cambió inesperadamente.");
                     }
-                    trackIndex = muxer.addTrack(encoder.getOutputFormat());
-                    muxer.start();
-                    muxerStarted = true;
+                    outputFormatChanged = true;
                 } else if (outputIndex >= 0) {
                     ByteBuffer encoded = encoder.getOutputBuffer(outputIndex);
                     if (encoded == null) {
@@ -125,33 +102,21 @@ final class AudioExporter {
                         bufferInfo.size = 0;
                     }
                     if (bufferInfo.size > 0) {
-                        if (!muxerStarted) {
-                            throw new IOException("El codificador no informó el formato de audio.");
-                        }
                         encoded.position(bufferInfo.offset);
                         encoded.limit(bufferInfo.offset + bufferInfo.size);
-                        muxer.writeSampleData(trackIndex, encoded, bufferInfo);
+                        output.write(AacAdtsHeader.create(bufferInfo.size));
+                        byte[] payload = new byte[bufferInfo.size];
+                        encoded.get(payload);
+                        output.write(payload);
                     }
                     outputEnded = (bufferInfo.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
                     encoder.releaseOutputBuffer(outputIndex, false);
                 }
             }
-            if (!muxerStarted) {
-                throw new IOException("No se pudo codificar el fragmento de audio.");
-            }
+            output.flush();
         } catch (IllegalStateException | IllegalArgumentException error) {
             throw new IOException("No se pudo codificar el fragmento de audio.", error);
         } finally {
-            if (muxer != null) {
-                if (muxerStarted) {
-                    try {
-                        muxer.stop();
-                    } catch (IllegalStateException ignored) {
-                        // The muxer may already have stopped after a write failure.
-                    }
-                }
-                muxer.release();
-            }
             if (encoderStarted) {
                 try {
                     encoder.stop();

@@ -27,25 +27,23 @@ final class AlarmScheduler {
         scheduleAtNextTime(context, ACTION_START, START_REQUEST, store.getStartMinute());
     }
 
+    static boolean isWithinSchedule(Context context) {
+        ScheduleStore store = new ScheduleStore(context);
+        Calendar now = Calendar.getInstance();
+        int minuteOfDay = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        return ScheduleWindow.isActive(store.getStartMinute(), store.getEndMinute(), minuteOfDay);
+    }
+
     static void scheduleEnd(Context context) {
         ScheduleStore store = new ScheduleStore(context);
         int endMinute = store.getEndMinute();
-        int startMinute = store.getStartMinute();
-        Calendar now = Calendar.getInstance();
-        int nowMinute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
         Calendar target = Calendar.getInstance();
         target.set(Calendar.HOUR_OF_DAY, endMinute / 60);
         target.set(Calendar.MINUTE, endMinute % 60);
         target.set(Calendar.SECOND, 0);
         target.set(Calendar.MILLISECOND, 0);
-        if (endMinute <= startMinute) {
+        if (target.getTimeInMillis() <= System.currentTimeMillis()) {
             target.add(Calendar.DAY_OF_YEAR, 1);
-        } else if (target.getTimeInMillis() <= System.currentTimeMillis()) {
-            if (nowMinute >= endMinute) {
-                target.setTimeInMillis(System.currentTimeMillis() + 1000);
-            } else {
-                target.add(Calendar.DAY_OF_YEAR, 1);
-            }
         }
         setExact(context, ACTION_END, END_REQUEST, target.getTimeInMillis());
     }

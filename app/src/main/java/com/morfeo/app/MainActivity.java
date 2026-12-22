@@ -90,6 +90,13 @@ public final class MainActivity extends Activity {
                 showStatus("Activa las alarmas exactas en Ajustes para respetar el horario elegido.");
             }
         }
+        if (scheduleStore.isScheduleEnabled()) {
+            try {
+                ensureScheduledMonitoring(false);
+            } catch (IllegalStateException | SecurityException error) {
+                showStatus("No se pudo reactivar el monitoreo programado: " + error.getMessage());
+            }
+        }
         refreshScreen();
     }
 
@@ -194,6 +201,7 @@ public final class MainActivity extends Activity {
                 AlarmScheduler.cancelStart(this);
                 if (!monitoring) {
                     AlarmScheduler.cancelEnd(this);
+                    stopService(new Intent(this, SleepMonitorService.class));
                 }
                 showStatus("Horario desactivado.");
                 refreshScreen();
@@ -263,11 +271,7 @@ public final class MainActivity extends Activity {
                 }
                 if (scheduleStore.isScheduleEnabled()) {
                     try {
-                        if (SleepMonitorService.isCapturing && !isStart) {
-                            AlarmScheduler.scheduleEnd(this);
-                        } else {
-                            AlarmScheduler.scheduleStart(this);
-                        }
+                        ensureScheduledMonitoring(false);
                     } catch (IllegalStateException | SecurityException error) {
                         showStatus("No se pudo actualizar el horario: " + error.getMessage());
                     }
@@ -288,7 +292,7 @@ public final class MainActivity extends Activity {
         statusDescription.setText(monitoring
                 ? "Solo se guardan fragmentos que parecen voz o ronquidos."
                 : scheduled
-                ? "El micrófono se activará en el horario que elegiste."
+                ? "El micrófono se encenderá en tu horario. Morfeo mantiene el servicio preparado."
                 : "El micrófono permanece apagado hasta que empiece tu horario.");
         monitorButton.setText(monitoring ? "Detener monitoreo" : "Comenzar a escuchar");
         startTime.setText(formatMinute(scheduleStore.getStartMinute()));
@@ -434,21 +438,39 @@ public final class MainActivity extends Activity {
     private void enableSchedule() {
         try {
             scheduleStore.setScheduleEnabled(true);
-            AlarmScheduler.scheduleStart(this);
-            if (SleepMonitorService.isCapturing) {
-                AlarmScheduler.scheduleEnd(this);
-            }
-            showStatus("Horario activado. Android puede limitar el inicio automático del micrófono.");
+            ensureScheduledMonitoring(true);
+            showStatus("Horario activado. El micrófono se encenderá y apagará automáticamente.");
         } catch (IllegalStateException | SecurityException error) {
             scheduleStore.setScheduleEnabled(false);
+            AlarmScheduler.cancel(this);
+            stopService(new Intent(this, SleepMonitorService.class));
             showStatus("No se pudo activar el horario: " + error.getMessage());
         }
         refreshScreen();
     }
 
+    private void ensureScheduledMonitoring(boolean clearPreviousClips) {
+        AlarmScheduler.scheduleStart(this);
+        boolean monitoring = SleepMonitorService.isCapturing;
+        boolean withinSchedule = AlarmScheduler.isWithinSchedule(this);
+        if (monitoring || withinSchedule) {
+            AlarmScheduler.scheduleEnd(this);
+        }
+        String action = withinSchedule && !monitoring
+                ? SleepMonitorService.ACTION_START
+                : SleepMonitorService.ACTION_SCHEDULE;
+        Intent service = new Intent(this, SleepMonitorService.class)
+                .setAction(action)
+                .putExtra(
+                        SleepMonitorService.EXTRA_CLEAR_PREVIOUS_CLIPS,
+                        clearPreviousClips && withinSchedule && !monitoring);
+        startForegroundService(service);
+    }
+
     private void startMonitoring() {
         try {
-            Intent service = new Intent(this, SleepMonitorService.class);
+            Intent service = new Intent(this, SleepMonitorService.class)
+                    .putExtra(SleepMonitorService.EXTRA_CLEAR_PREVIOUS_CLIPS, true);
             startForegroundService(service);
         } catch (IllegalStateException | SecurityException error) {
             showStatus("Android no permitió iniciar el micrófono: " + error.getMessage());
@@ -457,7 +479,12 @@ public final class MainActivity extends Activity {
     }
 
     private void stopMonitoring() {
-        stopService(new Intent(this, SleepMonitorService.class));
+        if (scheduleStore.isScheduleEnabled()) {
+            startForegroundService(new Intent(this, SleepMonitorService.class)
+                    .setAction(SleepMonitorService.ACTION_END));
+        } else {
+            stopService(new Intent(this, SleepMonitorService.class));
+        }
         refreshUntilStopped();
     }
 
@@ -472,8 +499,8 @@ public final class MainActivity extends Activity {
         pendingExport = clip;
         Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         create.addCategory(Intent.CATEGORY_OPENABLE);
-        create.setType("audio/mp4");
-        create.putExtra(Intent.EXTRA_TITLE, "Morfeo-" + clip.timestamp + "-" + clip.kind.toLowerCase(Locale.ROOT) + ".m4a");
+        create.setType("audio/aac");
+        create.putExtra(Intent.EXTRA_TITLE, "Morfeo-" + clip.timestamp + "-" + clip.kind.toLowerCase(Locale.ROOT) + ".aac");
         startActivityForResult(create, REQUEST_EXPORT);
     }
 
@@ -495,7 +522,7 @@ public final class MainActivity extends Activity {
                 if (output == null) {
                     throw new IOException("No se pudo abrir el destino elegido.");
                 }
-                new EncryptedClipStore(this).exportM4a(this, clip, output);
+                new EncryptedClipStore(this).exportAac(clip, output);
                 runOnUiThread(() -> Toast.makeText(this, "Grabación guardada donde elegiste.", Toast.LENGTH_SHORT).show());
             } catch (IOException | GeneralSecurityException error) {
                 runOnUiThread(() -> showStatus("No se pudo guardar el fragmento: " + error.getMessage()));

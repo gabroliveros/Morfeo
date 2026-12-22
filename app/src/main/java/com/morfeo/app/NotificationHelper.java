@@ -33,6 +33,16 @@ final class NotificationHelper {
                 "Solo guarda fragmentos cuando detecta voz o ronquidos.", true);
     }
 
+    static Notification scheduledStandby(Context context) {
+        return build(context, CHANNEL_MONITORING, "Horario de Morfeo activo",
+                "El micrófono está apagado hasta la hora de inicio.", true);
+    }
+
+    static void updateMonitoring(Context context, Notification notification) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        manager.notify(MONITORING_ID, notification);
+    }
+
     static void showReportReady(Context context, String message) {
         notify(context, REPORT_ID, build(context, CHANNEL_REPORTS, "Tu reporte de Morfeo está listo",
                 message, false));

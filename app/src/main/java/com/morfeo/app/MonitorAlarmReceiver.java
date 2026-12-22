@@ -15,7 +15,6 @@ public final class MonitorAlarmReceiver extends BroadcastReceiver {
         if (AlarmScheduler.ACTION_START.equals(intent.getAction())) {
             beginMonitoring(context);
         } else if (AlarmScheduler.ACTION_END.equals(intent.getAction())) {
-            context.stopService(new Intent(context, SleepMonitorService.class));
             ScheduleStore store = new ScheduleStore(context);
             if (store.isScheduleEnabled() && AlarmScheduler.canScheduleExactAlarms(context)) {
                 try {
@@ -26,12 +25,21 @@ public final class MonitorAlarmReceiver extends BroadcastReceiver {
                             "No se pudo programar la próxima noche. Revisa el permiso de alarmas exactas.");
                 }
             }
+            try {
+                context.startForegroundService(new Intent(context, SleepMonitorService.class)
+                        .setAction(SleepMonitorService.ACTION_END));
+            } catch (IllegalStateException | SecurityException error) {
+                showBlockedStart(context);
+            }
         }
     }
 
     private static void beginMonitoring(Context context) {
-        boolean scheduled = new ScheduleStore(context).isScheduleEnabled();
-        if (scheduled && AlarmScheduler.canScheduleExactAlarms(context)) {
+        ScheduleStore store = new ScheduleStore(context);
+        if (!store.isScheduleEnabled()) {
+            return;
+        }
+        if (AlarmScheduler.canScheduleExactAlarms(context)) {
             try {
                 AlarmScheduler.scheduleStart(context);
                 AlarmScheduler.scheduleEnd(context);
@@ -48,7 +56,9 @@ public final class MonitorAlarmReceiver extends BroadcastReceiver {
         }
         NotificationHelper.createChannels(context);
         try {
-            context.startForegroundService(new Intent(context, SleepMonitorService.class));
+            context.startForegroundService(new Intent(context, SleepMonitorService.class)
+                    .setAction(SleepMonitorService.ACTION_START)
+                    .putExtra(SleepMonitorService.EXTRA_CLEAR_PREVIOUS_CLIPS, true));
         } catch (IllegalStateException | SecurityException error) {
             showBlockedStart(context);
         }
