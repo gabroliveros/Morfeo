@@ -499,8 +499,8 @@ public final class MainActivity extends Activity {
         pendingExport = clip;
         Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         create.addCategory(Intent.CATEGORY_OPENABLE);
-        create.setType("audio/aac");
-        create.putExtra(Intent.EXTRA_TITLE, "Morfeo-" + clip.timestamp + "-" + clip.kind.toLowerCase(Locale.ROOT) + ".aac");
+        create.setType("audio/wav");
+        create.putExtra(Intent.EXTRA_TITLE, "Morfeo-" + clip.timestamp + "-" + clip.kind.toLowerCase(Locale.ROOT) + ".wav");
         startActivityForResult(create, REQUEST_EXPORT);
     }
 
@@ -522,7 +522,7 @@ public final class MainActivity extends Activity {
                 if (output == null) {
                     throw new IOException("No se pudo abrir el destino elegido.");
                 }
-                new EncryptedClipStore(this).exportAac(clip, output);
+                new EncryptedClipStore(this).exportWav(clip, output);
                 runOnUiThread(() -> Toast.makeText(this, "Grabación guardada donde elegiste.", Toast.LENGTH_SHORT).show());
             } catch (IOException | GeneralSecurityException error) {
                 runOnUiThread(() -> showStatus("No se pudo guardar el fragmento: " + error.getMessage()));

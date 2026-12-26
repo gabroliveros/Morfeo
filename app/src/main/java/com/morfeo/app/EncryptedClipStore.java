@@ -13,8 +13,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.util.ArrayList;
@@ -34,7 +32,6 @@ final class EncryptedClipStore {
     private static final String DIRECTORY = "night_clips";
     private static final String KEY_ALIAS_SETTING = "clip_key_alias";
     private static final int MAGIC = 0x4D4F5246;
-    private static final int SAMPLE_RATE = 16000;
     private final File directory;
     private final SharedPreferences preferences;
     private String keyAlias;
@@ -68,9 +65,6 @@ final class EncryptedClipStore {
 
     synchronized AudioClip save(String kind, short[] samples, int sampleCount)
             throws IOException, GeneralSecurityException {
-        if (sampleCount <= 0 || sampleCount > samples.length) {
-            throw new IllegalArgumentException("La grabación no contiene muestras válidas.");
-        }
         String safeKind = "Ronquido".equals(kind) ? "ronquido" : "voz";
         long timestamp = System.currentTimeMillis();
         File destination = new File(directory, timestamp + "-" + safeKind + "-" + UUID.randomUUID() + ".mrf");
@@ -82,7 +76,7 @@ final class EncryptedClipStore {
                 writeInt(fileOutput, MAGIC);
                 fileOutput.write(cipher.getIV());
                 try (CipherOutputStream encryptedOutput = new CipherOutputStream(fileOutput, cipher)) {
-                    writeWav(samples, sampleCount, encryptedOutput);
+                    PcmWavWriter.write(samples, sampleCount, encryptedOutput);
                 }
             }
             if (!temporary.renameTo(destination)) {
@@ -136,9 +130,9 @@ final class EncryptedClipStore {
         return output.toByteArray();
     }
 
-    synchronized void exportAac(AudioClip clip, OutputStream output)
+    synchronized void exportWav(AudioClip clip, OutputStream output)
             throws IOException, GeneralSecurityException {
-        AudioExporter.exportAac(readWav(clip), output);
+        copyDecrypted(clip, output);
     }
 
     synchronized void deleteAll() throws IOException {
@@ -211,33 +205,6 @@ final class EncryptedClipStore {
         return "morfeo.clip." + UUID.randomUUID();
     }
 
-    private static void writeWav(short[] samples, int count, OutputStream output) throws IOException {
-        int dataLength = count * 2;
-        output.write(new byte[] {'R', 'I', 'F', 'F'});
-        writeInt(output, 36 + dataLength);
-        output.write(new byte[] {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
-        writeInt(output, 16);
-        writeShort(output, 1);
-        writeShort(output, 1);
-        writeInt(output, SAMPLE_RATE);
-        writeInt(output, SAMPLE_RATE * 2);
-        writeShort(output, 2);
-        writeShort(output, 16);
-        output.write(new byte[] {'d', 'a', 't', 'a'});
-        writeInt(output, dataLength);
-        ByteBuffer pcm = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN);
-        int offset = 0;
-        while (offset < count) {
-            pcm.clear();
-            int amount = Math.min(pcm.capacity() / 2, count - offset);
-            for (int i = 0; i < amount; i++) {
-                pcm.putShort(samples[offset + i]);
-            }
-            output.write(pcm.array(), 0, amount * 2);
-            offset += amount;
-        }
-    }
-
     private static void writeInt(OutputStream output, int value) throws IOException {
         output.write(value & 0xFF);
         output.write((value >>> 8) & 0xFF);
@@ -245,8 +212,4 @@ final class EncryptedClipStore {
         output.write((value >>> 24) & 0xFF);
     }
 
-    private static void writeShort(OutputStream output, int value) throws IOException {
-        output.write(value & 0xFF);
-        output.write((value >>> 8) & 0xFF);
-    }
 }

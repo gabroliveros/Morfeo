@@ -10,7 +10,7 @@ Morfeo es una app Android nativa que analiza audio localmente y guarda únicamen
 - Los fragmentos se cifran con AES-GCM mediante una clave de Android Keystore distinta por noche y se guardan en el almacenamiento privado de la app.
 - El respaldo en la nube y la transferencia del dispositivo están desactivados para los datos de Morfeo.
 - Al comenzar una nueva noche o borrar el reporte, se destruye la clave anterior y se eliminan los fragmentos internos. Android administra el almacenamiento flash y no permite garantizar la sobreescritura física de bloques.
-- «Guardar» exporta una copia AAC (`.aac`) sin cifrar únicamente al destino elegido por la persona usuaria. El audio interno continúa cifrado.
+- «Guardar» exporta una copia WAV PCM mono (`.wav`) sin cifrar únicamente al destino elegido por la persona usuaria. WAV ofrece amplia compatibilidad con teléfonos y computadores; a 16 kHz y 16 bits ocupa unos 32 KB por segundo. El audio interno continúa cifrado.
 - No se solicitan permisos de Internet, contactos ni almacenamiento general.
 
 ## Detección y límites de Android
