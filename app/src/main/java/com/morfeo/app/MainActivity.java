@@ -54,6 +54,26 @@ public final class MainActivity extends Activity {
 
     private final ExecutorService audioExecutor = Executors.newSingleThreadExecutor();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable monitoringStateRefresh = new Runnable() {
+        @Override
+        public void run() {
+            boolean monitoring = SleepMonitorService.isCapturing;
+            if (monitoring) {
+                monitoringStartPending = false;
+            }
+            boolean startTimedOut = monitoringStartPending
+                    && System.currentTimeMillis() >= monitoringStartDeadline;
+            if (startTimedOut) {
+                monitoringStartPending = false;
+            }
+            refreshScreen();
+            if (monitoring || (monitoringStartPending && !startTimedOut)) {
+                uiHandler.postDelayed(this, monitoring ? 1000 : 250);
+            } else if (startTimedOut) {
+                showStatus("No se activó el micrófono. Revisa el permiso y las notificaciones de Morfeo.");
+            }
+        }
+    };
     private ScheduleStore scheduleStore;
     private LinearLayout eventList;
     private TextView statusTitle;
@@ -66,6 +86,8 @@ public final class MainActivity extends Activity {
     private TextView reportCount;
     private String pendingAction;
     private boolean waitingForExactAlarmSettings;
+    private boolean monitoringStartPending;
+    private long monitoringStartDeadline;
     private EncryptedClipStore.AudioClip pendingExport;
     private volatile AudioTrack audioTrack;
 
@@ -173,6 +195,9 @@ public final class MainActivity extends Activity {
 
         monitorButton = button("Comenzar a escuchar", COLOR_LAVENDER, COLOR_BG);
         monitorButton.setOnClickListener(view -> {
+            if (monitoringStartPending) {
+                return;
+            }
             if (SleepMonitorService.isCapturing) {
                 stopMonitoring();
             } else {
@@ -288,13 +313,20 @@ public final class MainActivity extends Activity {
         }
         boolean monitoring = SleepMonitorService.isCapturing;
         boolean scheduled = scheduleStore.isScheduleEnabled();
-        statusTitle.setText(monitoring ? "Morfeo está escuchando" : scheduled ? "Tu horario está preparado" : "Listo para descansar");
-        statusDescription.setText(monitoring
+        statusTitle.setText(monitoringStartPending
+                ? "Activando el micrófono"
+                : monitoring ? "Morfeo está escuchando" : scheduled ? "Tu horario está preparado" : "Listo para descansar");
+        statusDescription.setText(monitoringStartPending
+                ? "Preparando una prueba de grabación..."
+                : monitoring
                 ? "Solo se guardan fragmentos que parecen voz o ronquidos."
                 : scheduled
                 ? "El micrófono se encenderá en tu horario. Morfeo mantiene el servicio preparado."
                 : "El micrófono permanece apagado hasta que empiece tu horario.");
-        monitorButton.setText(monitoring ? "Detener monitoreo" : "Comenzar a escuchar");
+        monitorButton.setText(monitoringStartPending
+                ? "Iniciando..."
+                : monitoring ? "Detener monitoreo" : "Comenzar a escuchar");
+        monitorButton.setEnabled(!monitoringStartPending);
         startTime.setText(formatMinute(scheduleStore.getStartMinute()));
         endTime.setText(formatMinute(scheduleStore.getEndMinute()));
         scheduleButton.setText(scheduled ? "Desactivar horario" : "Activar horario");
@@ -468,31 +500,37 @@ public final class MainActivity extends Activity {
     }
 
     private void startMonitoring() {
+        if (SleepMonitorService.isCapturing || monitoringStartPending) {
+            return;
+        }
+        monitoringStartPending = true;
+        monitoringStartDeadline = System.currentTimeMillis() + 15000;
+        refreshScreen();
         try {
             Intent service = new Intent(this, SleepMonitorService.class)
                     .putExtra(SleepMonitorService.EXTRA_CLEAR_PREVIOUS_CLIPS, true);
             startForegroundService(service);
         } catch (IllegalStateException | SecurityException error) {
+            monitoringStartPending = false;
+            uiHandler.removeCallbacks(monitoringStateRefresh);
+            refreshScreen();
             showStatus("Android no permitió iniciar el micrófono: " + error.getMessage());
+            return;
         }
-        refreshScreen();
+        uiHandler.removeCallbacks(monitoringStateRefresh);
+        uiHandler.post(monitoringStateRefresh);
     }
 
     private void stopMonitoring() {
-        if (scheduleStore.isScheduleEnabled()) {
+        try {
             startForegroundService(new Intent(this, SleepMonitorService.class)
                     .setAction(SleepMonitorService.ACTION_END));
-        } else {
-            stopService(new Intent(this, SleepMonitorService.class));
+        } catch (IllegalStateException | SecurityException error) {
+            showStatus("No se pudo detener el monitoreo correctamente: " + error.getMessage());
         }
-        refreshUntilStopped();
-    }
-
-    private void refreshUntilStopped() {
-        refreshScreen();
-        if (SleepMonitorService.isCapturing) {
-            uiHandler.postDelayed(this::refreshUntilStopped, 250);
-        }
+        monitoringStartPending = false;
+        uiHandler.removeCallbacks(monitoringStateRefresh);
+        uiHandler.post(monitoringStateRefresh);
     }
 
     private void exportClip(EncryptedClipStore.AudioClip clip) {

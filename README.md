@@ -32,4 +32,6 @@ Requisitos: JDK 17 y Android SDK Platform 35. Desde la raíz del proyecto:
 
 El APK de depuración se genera en `app/build/outputs/apk/debug/app-debug.apk`. Copia ese archivo al teléfono e instálalo; al primer inicio, concede micrófono y notificaciones. Para usar el horario, permite además las alarmas exactas en Ajustes. Selecciona la carpeta Descargas (u otra ubicación visible) al guardar un clip. Los fragmentos internos permanecen cifrados en el espacio privado de la app y no aparecen como audios normales al conectar el teléfono por USB. La primera compilación descarga Gradle y las dependencias Android.
 
+Para probar sin esperar al horario, desactívalo y pulsa «Comenzar a escuchar». Habla cerca del teléfono durante unos segundos y pulsa «Detener monitoreo»; el reporte se actualiza durante la prueba y al detenerla. Solo aparecen fragmentos cuando el detector confirma voz o ronquido.
+
 El APK generado usa firma de depuración, suficiente para instalarlo personalmente. Para reemplazar una instalación firmada con otra clave, desinstala primero la app anterior; los datos privados de Morfeo se borrarán.
