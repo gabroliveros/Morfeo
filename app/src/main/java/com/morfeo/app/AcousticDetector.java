@@ -7,8 +7,8 @@ final class AcousticDetector {
     private static final int CONFIRMATION_FRAMES = 3;
     private static final int SILENCE_FRAMES_TO_END = 5;
     private static final int MAX_EVENT_FRAMES = 150;
-    private static final float MIN_RMS = 0.008f;
-    private static final float MIN_PEAK = 0.025f;
+    private static final float MIN_RMS = 0.004f;
+    private static final float MIN_PEAK = 0.012f;
 
     static final class Event {
         final String kind;
@@ -25,6 +25,16 @@ final class AcousticDetector {
     private String pendingKind;
     private String eventKind;
     private int quietFrames;
+    private double lastRms;
+    private double lastPeak;
+
+    double getLastRms() {
+        return lastRms;
+    }
+
+    double getLastPeak() {
+        return lastPeak;
+    }
 
     Event accept(short[] samples, int length) {
         if (length <= 0) {
@@ -105,7 +115,7 @@ final class AcousticDetector {
         quietFrames = 0;
     }
 
-    private static String classify(short[] samples) {
+    private String classify(short[] samples) {
         double energy = 0;
         int crossings = 0;
         int peak = 0;
@@ -121,6 +131,8 @@ final class AcousticDetector {
             previous = sample;
         }
         double rms = Math.sqrt(energy / samples.length);
+        lastRms = rms;
+        lastPeak = peak / 32768.0;
         double zeroCrossingRate = (double) crossings / samples.length;
         if (rms < MIN_RMS || peak < MIN_PEAK * 32768 || zeroCrossingRate > 0.30) {
             return null;

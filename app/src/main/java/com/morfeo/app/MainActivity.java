@@ -96,6 +96,9 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         scheduleStore = new ScheduleStore(this);
         NotificationHelper.createChannels(this);
+        if (!scheduleStore.isScheduleEnabled()) {
+            AlarmScheduler.cancel(this);
+        }
         setContentView(createScreen());
         refreshScreen();
     }
@@ -223,9 +226,8 @@ public final class MainActivity extends Activity {
             if (scheduleStore.isScheduleEnabled()) {
                 boolean monitoring = SleepMonitorService.isCapturing;
                 scheduleStore.setScheduleEnabled(false);
-                AlarmScheduler.cancelStart(this);
+                AlarmScheduler.cancel(this);
                 if (!monitoring) {
-                    AlarmScheduler.cancelEnd(this);
                     stopService(new Intent(this, SleepMonitorService.class));
                 }
                 showStatus("Horario desactivado.");
@@ -319,10 +321,21 @@ public final class MainActivity extends Activity {
         statusDescription.setText(monitoringStartPending
                 ? "Preparando una prueba de grabación..."
                 : monitoring
-                ? "Solo se guardan fragmentos que parecen voz o ronquidos."
+                ? String.format(
+                        Locale.getDefault(),
+                        "Audio recibido: %.1f s · nivel actual %.1f%% · pico %.1f%%. Solo guarda voz o ronquidos.",
+                        (double) SleepMonitorService.capturedSampleCount / 16000,
+                        SleepMonitorService.currentInputRms * 100,
+                        SleepMonitorService.peakInputRms * 100)
                 : scheduled
                 ? "El micrófono se encenderá en tu horario. Morfeo mantiene el servicio preparado."
-                : "El micrófono permanece apagado hasta que empiece tu horario.");
+                : SleepMonitorService.capturedSampleCount > 0
+                ? String.format(
+                        Locale.getDefault(),
+                        "Horario desactivado; las horas visibles están guardadas. Última prueba: %.1f s de audio, pico %.1f%%.",
+                        (double) SleepMonitorService.capturedSampleCount / 16000,
+                        SleepMonitorService.peakInputRms * 100)
+                : "Horario desactivado; las horas visibles están guardadas. Puedes iniciar una prueba manual.");
         monitorButton.setText(monitoringStartPending
                 ? "Iniciando..."
                 : monitoring ? "Detener monitoreo" : "Comenzar a escuchar");

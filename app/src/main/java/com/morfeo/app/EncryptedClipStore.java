@@ -166,7 +166,7 @@ final class EncryptedClipStore {
             throw new IOException("El fragmento ya no está disponible.");
         }
         try (DataInputStream input = new DataInputStream(new FileInputStream(clip.file))) {
-            if (input.readInt() != MAGIC) {
+            if (readLittleEndianInt(input) != MAGIC) {
                 throw new IOException("El fragmento tiene un formato no válido.");
             }
             byte[] iv = new byte[12];
@@ -181,6 +181,13 @@ final class EncryptedClipStore {
                 }
             }
         }
+    }
+
+    static int readLittleEndianInt(DataInputStream input) throws IOException {
+        return input.readUnsignedByte()
+                | (input.readUnsignedByte() << 8)
+                | (input.readUnsignedByte() << 16)
+                | (input.readUnsignedByte() << 24);
     }
 
     private SecretKey getOrCreateKey() throws GeneralSecurityException, IOException {

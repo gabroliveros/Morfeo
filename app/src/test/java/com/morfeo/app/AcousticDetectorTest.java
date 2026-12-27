@@ -47,6 +47,20 @@ public class AcousticDetectorTest {
         assertEquals("Voz", event.kind);
     }
 
+    @Test
+    public void recordsQuietSpeechForManualMicrophoneTests() {
+        AcousticDetector detector = new AcousticDetector();
+        short[] quietVoice = tone(2048, 800, 0.015);
+        detector.accept(quietVoice, quietVoice.length);
+        detector.accept(quietVoice, quietVoice.length);
+        detector.accept(quietVoice, quietVoice.length);
+
+        AcousticDetector.Event event = detector.finish();
+
+        assertEquals("Voz", event.kind);
+        assertEquals(2048 * 3, event.samples.length);
+    }
+
     private static short[] tone(int length, int frequency, double amplitude) {
         short[] samples = new short[length];
         for (int i = 0; i < length; i++) {

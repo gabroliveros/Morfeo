@@ -24,6 +24,9 @@ public final class SleepMonitorService extends Service {
     private static final int SAMPLE_RATE = 16000;
     private static final int FRAME_SAMPLES = 2048;
     static volatile boolean isCapturing;
+    static volatile long capturedSampleCount;
+    static volatile double currentInputRms;
+    static volatile double peakInputRms;
     private volatile boolean recording;
     private volatile AudioRecord audioRecord;
     private Thread captureThread;
@@ -133,6 +136,9 @@ public final class SleepMonitorService extends Service {
                 clipStore.deleteAll();
             }
             savedCount = 0;
+            capturedSampleCount = 0;
+            currentInputRms = 0;
+            peakInputRms = 0;
             recording = true;
             isCapturing = true;
             NotificationHelper.updateMonitoring(this, NotificationHelper.monitoring(this));
@@ -173,7 +179,7 @@ public final class SleepMonitorService extends Service {
                 throw new IllegalStateException("El micrófono no admite el formato de audio requerido.");
             }
             recorder = new AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.MIC,
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
@@ -183,6 +189,9 @@ public final class SleepMonitorService extends Service {
             }
             audioRecord = recorder;
             recorder.startRecording();
+            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                throw new IllegalStateException("El micrófono no inició la captura.");
+            }
             short[] frame = new short[FRAME_SAMPLES];
             while (recording) {
                 int count = recorder.read(frame, 0, frame.length, AudioRecord.READ_BLOCKING);
@@ -192,7 +201,13 @@ public final class SleepMonitorService extends Service {
                 if (count < 0) {
                     throw new IllegalStateException("La lectura del micrófono falló (" + count + ").");
                 }
+                if (count == 0) {
+                    throw new IllegalStateException("El micrófono no entregó muestras de audio.");
+                }
                 AcousticDetector.Event event = detector.accept(frame, count);
+                capturedSampleCount += count;
+                currentInputRms = detector.getLastRms();
+                peakInputRms = Math.max(peakInputRms, detector.getLastPeak());
                 if (event != null) {
                     clipStore.save(event.kind, event.samples, event.samples.length);
                     savedCount++;
@@ -227,7 +242,15 @@ public final class SleepMonitorService extends Service {
                 stopSelf();
             }
             if (failure == null) {
-                NotificationHelper.showReportReady(this, savedCount + " fragmento(s) cifrado(s) disponibles para revisar.");
+                double seconds = (double) capturedSampleCount / SAMPLE_RATE;
+                NotificationHelper.showReportReady(
+                        this,
+                        savedCount + " fragmento(s); "
+                                + String.format(
+                                        java.util.Locale.getDefault(),
+                                        "%.1f s de audio, pico %.1f%%.",
+                                        seconds,
+                                        peakInputRms * 100));
             } else {
                 NotificationHelper.showStartRequired(this, failure);
             }
