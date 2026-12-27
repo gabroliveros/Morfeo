@@ -10,7 +10,7 @@ Morfeo es una app Android nativa que analiza audio localmente y guarda únicamen
 - Los fragmentos se cifran con AES-GCM mediante una clave de Android Keystore distinta por noche y se guardan en el almacenamiento privado de la app.
 - El respaldo en la nube y la transferencia del dispositivo están desactivados para los datos de Morfeo.
 - Al comenzar una nueva noche o borrar el reporte, se destruye la clave anterior y se eliminan los fragmentos internos. Android administra el almacenamiento flash y no permite garantizar la sobreescritura física de bloques.
-- «Guardar» exporta una copia WAV PCM mono (`.wav`) sin cifrar únicamente al destino elegido por la persona usuaria. WAV ofrece amplia compatibilidad con teléfonos y computadores; a 16 kHz y 16 bits ocupa unos 32 KB por segundo. El audio interno continúa cifrado.
+- «Guardar» exporta una copia WAV PCM (`.wav`) sin cifrar únicamente al destino elegido por la persona usuaria. Para ampliar compatibilidad con reproductores móviles, exporta a 44.1 kHz, 16 bits y estéreo. El audio interno continúa cifrado y guardado en formato mono de 16 kHz.
 - No se solicitan permisos de Internet, contactos ni almacenamiento general.
 
 ## Detección y límites de Android
@@ -30,6 +30,6 @@ Requisitos: JDK 17 y Android SDK Platform 35. Desde la raíz del proyecto:
 .\gradlew.bat assembleDebug
 ```
 
-El APK de depuración se genera en `app/build/outputs/apk/debug/app-debug.apk`. Copia ese archivo al teléfono e instálalo; al primer inicio, concede micrófono y notificaciones. Para usar el horario, permite además las alarmas exactas en Ajustes. La primera compilación descarga Gradle y las dependencias Android.
+El APK de depuración se genera en `app/build/outputs/apk/debug/app-debug.apk`. Copia ese archivo al teléfono e instálalo; al primer inicio, concede micrófono y notificaciones. Para usar el horario, permite además las alarmas exactas en Ajustes. Selecciona la carpeta Descargas (u otra ubicación visible) al guardar un clip. Los fragmentos internos permanecen cifrados en el espacio privado de la app y no aparecen como audios normales al conectar el teléfono por USB. La primera compilación descarga Gradle y las dependencias Android.
 
 El APK generado usa firma de depuración, suficiente para instalarlo personalmente. Para reemplazar una instalación firmada con otra clave, desinstala primero la app anterior; los datos privados de Morfeo se borrarán.

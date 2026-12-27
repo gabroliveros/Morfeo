@@ -42,6 +42,38 @@ public class PcmWavWriterTest {
                 () -> PcmWavWriter.write(new short[1], 2, new ByteArrayOutputStream()));
     }
 
+    @Test
+    public void exportsStandard44100HzStereoWav() throws IOException {
+        ByteArrayOutputStream source = new ByteArrayOutputStream();
+        PcmWavWriter.write(new short[] {1000, -1000}, 2, source);
+        ByteArrayOutputStream exported = new ByteArrayOutputStream();
+
+        PcmWavWriter.exportCompatible(source.toByteArray(), exported);
+
+        byte[] wav = exported.toByteArray();
+        assertTag(wav, 0, "RIFF");
+        assertTag(wav, 8, "WAVE");
+        assertEquals(wav.length - 8, readInt(wav, 4));
+        assertEquals(2, readShort(wav, 22));
+        assertEquals(44100, readInt(wav, 24));
+        assertEquals(176400, readInt(wav, 28));
+        assertEquals(4, readShort(wav, 32));
+        assertEquals(16, readShort(wav, 34));
+        assertEquals(wav.length - 44, readInt(wav, 40));
+        assertEquals(24, readInt(wav, 40));
+        assertEquals(2, PcmWavWriter.validateSourceWav(source.toByteArray()));
+    }
+
+    @Test
+    public void rejectsTruncatedOrInvalidWavWhenExporting() throws IOException {
+        ByteArrayOutputStream source = new ByteArrayOutputStream();
+        PcmWavWriter.write(new short[] {1000, -1000}, 2, source);
+        byte[] invalid = source.toByteArray();
+        invalid[4] = 0;
+        assertThrows(IOException.class,
+                () -> PcmWavWriter.exportCompatible(invalid, new ByteArrayOutputStream()));
+    }
+
     private static void assertTag(byte[] data, int offset, String expected) {
         for (int i = 0; i < expected.length(); i++) {
             assertEquals(expected.charAt(i), data[offset + i]);

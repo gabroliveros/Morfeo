@@ -536,18 +536,31 @@ public final class MainActivity extends Activity {
             AudioTrack player = null;
             try {
                 byte[] wav = new EncryptedClipStore(this).readWav(clip);
-                if (wav.length <= 44) {
-                    throw new IOException("El fragmento está vacío.");
-                }
+                int sampleCount = PcmWavWriter.validateSourceWav(wav);
                 ByteBuffer pcm = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
                 pcm.position(44);
-                int sampleCount = (wav.length - 44) / 2;
-                short[] samples = new short[sampleCount];
+                short[] monoSamples = new short[sampleCount];
                 for (int i = 0; i < sampleCount; i++) {
-                    samples[i] = pcm.getShort();
+                    monoSamples[i] = pcm.getShort();
+                }
+                long stereoSampleCount = (long) sampleCount * 44100 / 16000;
+                if (stereoSampleCount > Integer.MAX_VALUE / 2) {
+                    throw new IOException("El fragmento es demasiado largo para reproducirlo.");
+                }
+                short[] samples = new short[(int) stereoSampleCount * 2];
+                for (int i = 0; i < stereoSampleCount; i++) {
+                    double sourcePosition = (double) i * 16000 / 44100;
+                    int firstIndex = Math.min((int) sourcePosition, sampleCount - 1);
+                    int secondIndex = Math.min(firstIndex + 1, sampleCount - 1);
+                    double fraction = sourcePosition - firstIndex;
+                    short sample = (short) Math.round(
+                            monoSamples[firstIndex]
+                                    + (monoSamples[secondIndex] - monoSamples[firstIndex]) * fraction);
+                    samples[i * 2] = sample;
+                    samples[i * 2 + 1] = sample;
                 }
                 int minimum = AudioTrack.getMinBufferSize(
-                        16000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                        44100, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
                 if (minimum <= 0) {
                     throw new IOException("El dispositivo no admite la reproducción de audio.");
                 }
@@ -557,11 +570,11 @@ public final class MainActivity extends Activity {
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                 .build())
                         .setAudioFormat(new AudioFormat.Builder()
-                                .setSampleRate(16000)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .setSampleRate(44100)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                                 .build())
-                        .setBufferSizeInBytes(Math.max(minimum, 8192))
+                        .setBufferSizeInBytes(Math.max(minimum, 16384))
                         .setTransferMode(AudioTrack.MODE_STREAM)
                         .build();
                 audioTrack = player;

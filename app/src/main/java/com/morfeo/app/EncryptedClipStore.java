@@ -132,7 +132,7 @@ final class EncryptedClipStore {
 
     synchronized void exportWav(AudioClip clip, OutputStream output)
             throws IOException, GeneralSecurityException {
-        copyDecrypted(clip, output);
+        PcmWavWriter.exportCompatible(readWav(clip), output);
     }
 
     synchronized void deleteAll() throws IOException {
