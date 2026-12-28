@@ -7,6 +7,7 @@ import android.app.TimePickerDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Insets;
 import android.graphics.Paint;
@@ -20,11 +21,13 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.LinearLayout;
+import android.widget.CheckBox;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -35,15 +38,20 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.security.GeneralSecurityException;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final int REQUEST_PERMISSIONS = 20;
-    private static final int REQUEST_EXPORT = 21;
+    private static final int REQUEST_EXPORT_SELECTED = 22;
     private static final int COLOR_BG = 0xFF10111E;
     private static final int COLOR_SURFACE = 0xFF1C1D2D;
     private static final int COLOR_LIGHT = 0xFF282A3D;
@@ -54,6 +62,8 @@ public final class MainActivity extends Activity {
 
     private final ExecutorService audioExecutor = Executors.newSingleThreadExecutor();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Set<String> selectedClipNames = new HashSet<>();
+    private final Map<String, TextView> playbackButtons = new HashMap<>();
     private final Runnable monitoringStateRefresh = new Runnable() {
         @Override
         public void run() {
@@ -84,12 +94,16 @@ public final class MainActivity extends Activity {
     private TextView monitorButton;
     private TextView scheduleStatus;
     private TextView reportCount;
+    private TextView saveSelectedButton;
     private String pendingAction;
     private boolean waitingForExactAlarmSettings;
     private boolean monitoringStartPending;
     private long monitoringStartDeadline;
-    private EncryptedClipStore.AudioClip pendingExport;
+    private List<EncryptedClipStore.AudioClip> pendingSelectedExports;
     private volatile AudioTrack audioTrack;
+    private volatile long playbackToken;
+    private volatile String playingClipName;
+    private volatile boolean playbackPaused;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -207,7 +221,9 @@ public final class MainActivity extends Activity {
                 requestPermissionsFor("start");
             }
         });
-        page.addView(monitorButton, bottomMargin(22));
+        LinearLayout.LayoutParams monitorButtonParams = bottomMargin(22);
+        monitorButtonParams.height = dp(64);
+        page.addView(monitorButton, monitorButtonParams);
 
         LinearLayout scheduleCard = card();
         scheduleCard.setPadding(dp(18), dp(17), dp(18), dp(17));
@@ -259,7 +275,11 @@ public final class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(0, -2, 1));
         reportCount = text("", 12, COLOR_MINT, true);
         reportHeader.addView(reportCount);
-        TextView reportHint = text("Escucha cada evento y guarda solo lo que quieras conservar.", 13, COLOR_SECONDARY_TEXT, false);
+        TextView reportHint = text(
+                "Selecciona los fragmentos que quieras y guárdalos juntos al terminar.",
+                13,
+                COLOR_SECONDARY_TEXT,
+                false);
         reportCard.addView(reportHint, bottomMargin(8));
         eventList = new LinearLayout(this);
         eventList.setOrientation(LinearLayout.VERTICAL);
@@ -349,6 +369,8 @@ public final class MainActivity extends Activity {
 
     private void renderClips() {
         eventList.removeAllViews();
+        playbackButtons.clear();
+        saveSelectedButton = null;
         List<EncryptedClipStore.AudioClip> clips;
         try {
             clips = new EncryptedClipStore(this).list();
@@ -363,6 +385,11 @@ public final class MainActivity extends Activity {
         }
         reportCount.setText(getResources().getQuantityString(
                 R.plurals.report_count, clips.size(), clips.size()));
+        Set<String> availableClipNames = new HashSet<>();
+        for (EncryptedClipStore.AudioClip clip : clips) {
+            availableClipNames.add(clip.file.getName());
+        }
+        selectedClipNames.retainAll(availableClipNames);
         if (clips.isEmpty()) {
             TextView empty = text(
                     SleepMonitorService.isCapturing
@@ -378,9 +405,17 @@ public final class MainActivity extends Activity {
         for (EncryptedClipStore.AudioClip clip : clips) {
             eventList.addView(createClipRow(clip), bottomMargin(8));
         }
+        updatePlaybackButtons();
         if (SleepMonitorService.isCapturing) {
             return;
         }
+        saveSelectedButton = button("Guardar seleccionados", COLOR_LAVENDER, COLOR_BG);
+        LinearLayout.LayoutParams saveSelectedParams = new LinearLayout.LayoutParams(-1, dp(48));
+        saveSelectedParams.topMargin = dp(6);
+        saveSelectedParams.bottomMargin = dp(8);
+        eventList.addView(saveSelectedButton, saveSelectedParams);
+        saveSelectedButton.setOnClickListener(view -> exportSelectedClips());
+        updateSelectedSaveButton();
         TextView clear = button("Borrar reporte", COLOR_LIGHT, COLOR_LAVENDER);
         LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(-1, dp(44));
         clearParams.topMargin = dp(6);
@@ -391,8 +426,22 @@ public final class MainActivity extends Activity {
     private View createClipRow(EncryptedClipStore.AudioClip clip) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(9), dp(8), dp(9));
+        row.setPadding(dp(4), dp(9), dp(8), dp(9));
         row.setBackground(round(COLOR_LIGHT, 13));
+        CheckBox select = new CheckBox(this);
+        select.setButtonTintList(ColorStateList.valueOf(
+                selectedClipNames.contains(clip.file.getName()) ? COLOR_LAVENDER : COLOR_SECONDARY_TEXT));
+        select.setContentDescription("Seleccionar fragmento de " + clip.kind);
+        select.setChecked(selectedClipNames.contains(clip.file.getName()));
+        row.addView(select, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        select.setOnCheckedChangeListener((button, checked) -> {
+            if (checked) {
+                selectedClipNames.add(clip.file.getName());
+            } else {
+                selectedClipNames.remove(clip.file.getName());
+            }
+            updateSelectedSaveButton();
+        });
         LinearLayout details = new LinearLayout(this);
         details.setOrientation(LinearLayout.VERTICAL);
         row.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
@@ -402,15 +451,37 @@ public final class MainActivity extends Activity {
                 11,
                 COLOR_SECONDARY_TEXT,
                 false));
-        TextView play = smallButton("▶");
+        String clipName = clip.file.getName();
+        TextView play = smallButton(clipName.equals(playingClipName) && !playbackPaused ? "Ⅱ" : "▶");
+        playbackButtons.put(clipName, play);
         row.addView(play, squareButtonParams());
-        play.setOnClickListener(view -> playClip(clip));
-        TextView save = smallButton("Guardar");
-        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(-2, dp(38));
-        saveParams.leftMargin = dp(6);
-        row.addView(save, saveParams);
-        save.setOnClickListener(view -> exportClip(clip));
+        play.setContentDescription(clipName.equals(playingClipName) && !playbackPaused
+                ? "Pausar reproducción"
+                : "Reproducir fragmento");
+        play.setOnClickListener(view -> togglePlayback(clip));
         return row;
+    }
+
+    private void updateSelectedSaveButton() {
+        if (saveSelectedButton == null) {
+            return;
+        }
+        int selectedCount = selectedClipNames.size();
+        saveSelectedButton.setText(selectedCount == 0
+                ? "Selecciona fragmentos para guardar"
+                : "Guardar seleccionados (" + selectedCount + ")");
+        saveSelectedButton.setEnabled(selectedCount > 0);
+        saveSelectedButton.setAlpha(selectedCount > 0 ? 1f : 0.55f);
+    }
+
+    private void updatePlaybackButtons() {
+        for (Map.Entry<String, TextView> entry : playbackButtons.entrySet()) {
+            boolean playing = entry.getKey().equals(playingClipName) && !playbackPaused;
+            entry.getValue().setText(playing ? "Ⅱ" : "▶");
+            entry.getValue().setContentDescription(playing
+                    ? "Pausar reproducción"
+                    : "Reproducir fragmento");
+        }
     }
 
     private void requestPermissionsFor(String action) {
@@ -546,117 +617,244 @@ public final class MainActivity extends Activity {
         uiHandler.post(monitoringStateRefresh);
     }
 
-    private void exportClip(EncryptedClipStore.AudioClip clip) {
-        pendingExport = clip;
-        Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        create.addCategory(Intent.CATEGORY_OPENABLE);
-        create.setType("audio/wav");
-        create.putExtra(Intent.EXTRA_TITLE, "Morfeo-" + clip.timestamp + "-" + clip.kind.toLowerCase(Locale.ROOT) + ".wav");
-        startActivityForResult(create, REQUEST_EXPORT);
+    private void exportSelectedClips() {
+        if (SleepMonitorService.isCapturing) {
+            showStatus("Detén el monitoreo antes de guardar el reporte.");
+            return;
+        }
+        if (selectedClipNames.isEmpty()) {
+            showStatus("Selecciona al menos un fragmento.");
+            return;
+        }
+        try {
+            List<EncryptedClipStore.AudioClip> selected = new ArrayList<>();
+            for (EncryptedClipStore.AudioClip clip : new EncryptedClipStore(this).list()) {
+                if (selectedClipNames.contains(clip.file.getName())) {
+                    selected.add(clip);
+                }
+            }
+            if (selected.isEmpty()) {
+                showStatus("Los fragmentos seleccionados ya no están disponibles.");
+                refreshScreen();
+                return;
+            }
+            pendingSelectedExports = selected;
+            Intent chooseFolder = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            chooseFolder.addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(chooseFolder, REQUEST_EXPORT_SELECTED);
+        } catch (IOException error) {
+            showStatus("No se pudo leer el reporte: " + error.getMessage());
+        } catch (ActivityNotFoundException error) {
+            showStatus("No hay un selector de carpetas disponible en este teléfono.");
+        }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_EXPORT || resultCode != RESULT_OK || data == null || data.getData() == null) {
-            pendingExport = null;
+        if (requestCode != REQUEST_EXPORT_SELECTED) {
             return;
         }
-        Uri destination = data.getData();
-        EncryptedClipStore.AudioClip clip = pendingExport;
-        pendingExport = null;
-        if (clip == null) {
+        List<EncryptedClipStore.AudioClip> selected = pendingSelectedExports;
+        pendingSelectedExports = null;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null || selected == null) {
             return;
         }
-        audioExecutor.execute(() -> {
-            try (OutputStream output = getContentResolver().openOutputStream(destination)) {
-                if (output == null) {
-                    throw new IOException("No se pudo abrir el destino elegido.");
+        Uri treeUri = data.getData();
+        audioExecutor.execute(() -> exportSelectedClipsToFolder(treeUri, selected));
+    }
+
+    private void exportSelectedClipsToFolder(
+            Uri treeUri, List<EncryptedClipStore.AudioClip> clips) {
+        int exportedCount = 0;
+        String failure = null;
+        try {
+            String treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri folder = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocumentId);
+            EncryptedClipStore clipStore = new EncryptedClipStore(this);
+            for (EncryptedClipStore.AudioClip clip : clips) {
+                Uri destination = null;
+                try {
+                    String fileName = "Morfeo-" + clip.timestamp + "-"
+                            + clip.kind.toLowerCase(Locale.ROOT) + ".wav";
+                    destination = DocumentsContract.createDocument(
+                            getContentResolver(), folder, "audio/wav", fileName);
+                    if (destination == null) {
+                        throw new IOException("El teléfono no pudo crear el archivo WAV.");
+                    }
+                    try (OutputStream output = getContentResolver().openOutputStream(destination, "w")) {
+                        if (output == null) {
+                            throw new IOException("No se pudo abrir el archivo WAV de destino.");
+                        }
+                        clipStore.exportWav(clip, output);
+                    }
+                    exportedCount++;
+                } catch (IOException | GeneralSecurityException | SecurityException error) {
+                    failure = error.getMessage();
+                    if (destination != null) {
+                        try {
+                            DocumentsContract.deleteDocument(getContentResolver(), destination);
+                        } catch (IOException | SecurityException cleanupError) {
+                            error.addSuppressed(cleanupError);
+                        }
+                    }
+                    break;
                 }
-                new EncryptedClipStore(this).exportWav(clip, output);
-                runOnUiThread(() -> Toast.makeText(this, "Grabación guardada donde elegiste.", Toast.LENGTH_SHORT).show());
-            } catch (IOException | GeneralSecurityException error) {
-                runOnUiThread(() -> showStatus("No se pudo guardar el fragmento: " + error.getMessage()));
+            }
+        } catch (IOException | IllegalArgumentException | SecurityException error) {
+            failure = error.getMessage();
+        }
+        int savedCount = exportedCount;
+        String failureMessage = failure;
+        runOnUiThread(() -> {
+            if (failureMessage == null) {
+                selectedClipNames.clear();
+                refreshScreen();
+                showStatus(savedCount + " archivo(s) WAV guardado(s) en la carpeta elegida.");
+            } else if (savedCount == 0) {
+                showStatus("No se pudo guardar el reporte: " + failureMessage);
+            } else {
+                showStatus("Se guardaron " + savedCount + " de " + clips.size()
+                        + " archivos; el resto falló: " + failureMessage);
             }
         });
     }
 
-    private void playClip(EncryptedClipStore.AudioClip clip) {
-        stopPlayback();
-        audioExecutor.execute(() -> {
-            AudioTrack player = null;
+    private void togglePlayback(EncryptedClipStore.AudioClip clip) {
+        if (clip.file.getName().equals(playingClipName)) {
+            AudioTrack current = audioTrack;
+            if (current == null) {
+                stopPlayback();
+                return;
+            }
             try {
-                byte[] wav = new EncryptedClipStore(this).readWav(clip);
-                int sampleCount = PcmWavWriter.validateSourceWav(wav);
-                ByteBuffer pcm = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
-                pcm.position(44);
-                short[] monoSamples = new short[sampleCount];
-                for (int i = 0; i < sampleCount; i++) {
-                    monoSamples[i] = pcm.getShort();
+                if (playbackPaused) {
+                    current.play();
+                    playbackPaused = false;
+                } else {
+                    current.pause();
+                    playbackPaused = true;
                 }
-                long stereoSampleCount = (long) sampleCount * 44100 / 16000;
-                if (stereoSampleCount > Integer.MAX_VALUE / 2) {
-                    throw new IOException("El fragmento es demasiado largo para reproducirlo.");
+                updatePlaybackButtons();
+            } catch (IllegalStateException error) {
+                stopPlayback();
+                showStatus("No se pudo cambiar el estado de reproducción: " + error.getMessage());
+            }
+            return;
+        }
+        stopPlayback();
+        playingClipName = clip.file.getName();
+        long requestToken = playbackToken;
+        updatePlaybackButtons();
+        audioExecutor.execute(() -> playClip(clip, requestToken));
+    }
+
+    private void playClip(EncryptedClipStore.AudioClip clip, long requestToken) {
+        AudioTrack player = null;
+        try {
+            byte[] wav = new EncryptedClipStore(this).readWav(clip);
+            int sampleCount = PcmWavWriter.validateSourceWav(wav);
+            ByteBuffer pcm = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
+            pcm.position(44);
+            short[] monoSamples = new short[sampleCount];
+            for (int i = 0; i < sampleCount; i++) {
+                monoSamples[i] = pcm.getShort();
+            }
+            long stereoSampleCount = (long) sampleCount * 44100 / 16000;
+            if (stereoSampleCount > Integer.MAX_VALUE / 2) {
+                throw new IOException("El fragmento es demasiado largo para reproducirlo.");
+            }
+            short[] samples = new short[(int) stereoSampleCount * 2];
+            for (int i = 0; i < stereoSampleCount; i++) {
+                double sourcePosition = (double) i * 16000 / 44100;
+                int firstIndex = Math.min((int) sourcePosition, sampleCount - 1);
+                int secondIndex = Math.min(firstIndex + 1, sampleCount - 1);
+                double fraction = sourcePosition - firstIndex;
+                short sample = (short) Math.round(
+                        monoSamples[firstIndex]
+                                + (monoSamples[secondIndex] - monoSamples[firstIndex]) * fraction);
+                samples[i * 2] = sample;
+                samples[i * 2 + 1] = sample;
+            }
+            int minimum = AudioTrack.getMinBufferSize(
+                    44100, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
+            if (minimum <= 0) {
+                throw new IOException("El dispositivo no admite la reproducción de audio.");
+            }
+            player = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build())
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setSampleRate(44100)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .build())
+                    .setBufferSizeInBytes(Math.max(minimum, 16384))
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build();
+            if (requestToken != playbackToken) {
+                player.release();
+                return;
+            }
+            audioTrack = player;
+            player.play();
+            int offset = 0;
+            while (offset < samples.length && requestToken == playbackToken) {
+                int count = player.write(samples, offset, samples.length - offset, AudioTrack.WRITE_BLOCKING);
+                if (count < 0 && requestToken != playbackToken) {
+                    break;
                 }
-                short[] samples = new short[(int) stereoSampleCount * 2];
-                for (int i = 0; i < stereoSampleCount; i++) {
-                    double sourcePosition = (double) i * 16000 / 44100;
-                    int firstIndex = Math.min((int) sourcePosition, sampleCount - 1);
-                    int secondIndex = Math.min(firstIndex + 1, sampleCount - 1);
-                    double fraction = sourcePosition - firstIndex;
-                    short sample = (short) Math.round(
-                            monoSamples[firstIndex]
-                                    + (monoSamples[secondIndex] - monoSamples[firstIndex]) * fraction);
-                    samples[i * 2] = sample;
-                    samples[i * 2 + 1] = sample;
+                if (count <= 0) {
+                    throw new IOException("No se pudo reproducir el fragmento.");
                 }
-                int minimum = AudioTrack.getMinBufferSize(
-                        44100, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-                if (minimum <= 0) {
-                    throw new IOException("El dispositivo no admite la reproducción de audio.");
-                }
-                player = new AudioTrack.Builder()
-                        .setAudioAttributes(new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build())
-                        .setAudioFormat(new AudioFormat.Builder()
-                                .setSampleRate(44100)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .build())
-                        .setBufferSizeInBytes(Math.max(minimum, 16384))
-                        .setTransferMode(AudioTrack.MODE_STREAM)
-                        .build();
-                audioTrack = player;
-                player.play();
-                int offset = 0;
-                while (offset < samples.length) {
-                    int count = player.write(samples, offset, samples.length - offset, AudioTrack.WRITE_BLOCKING);
-                    if (count <= 0) {
-                        throw new IOException("No se pudo reproducir el fragmento.");
+                offset += count;
+            }
+            int playbackFrameCount = samples.length / 2;
+            while (requestToken == playbackToken
+                    && player.getPlaybackHeadPosition() < playbackFrameCount) {
+                try {
+                    Thread.sleep(20);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    if (requestToken == playbackToken) {
+                        throw new IOException("La reproducción fue interrumpida.", error);
                     }
-                    offset += count;
-                }
-            } catch (IOException | GeneralSecurityException | IllegalStateException error) {
-                runOnUiThread(() -> showStatus("No se pudo reproducir: " + error.getMessage()));
-            } finally {
-                if (player != null) {
-                    if (audioTrack == player) {
-                        audioTrack = null;
-                    }
-                    try {
-                        player.stop();
-                    } catch (IllegalStateException ignored) {
-                        // Playback may already have stopped.
-                    }
-                    player.release();
+                    break;
                 }
             }
-        });
+        } catch (IOException | GeneralSecurityException | IllegalStateException error) {
+            if (requestToken == playbackToken) {
+                runOnUiThread(() -> showStatus("No se pudo reproducir: " + error.getMessage()));
+            }
+        } finally {
+            if (player != null) {
+                if (audioTrack == player) {
+                    audioTrack = null;
+                }
+                try {
+                    player.stop();
+                } catch (IllegalStateException ignored) {
+                    // Playback may already have stopped.
+                }
+                player.release();
+            }
+            if (requestToken == playbackToken) {
+                playingClipName = null;
+                playbackPaused = false;
+                runOnUiThread(this::updatePlaybackButtons);
+            }
+        }
     }
 
     private void stopPlayback() {
+        playbackToken++;
+        playingClipName = null;
+        playbackPaused = false;
         AudioTrack current = audioTrack;
         audioTrack = null;
         if (current != null) {
@@ -668,6 +866,7 @@ public final class MainActivity extends Activity {
                 // Playback may already have completed.
             }
         }
+        updatePlaybackButtons();
     }
 
     private void confirmDeleteReport() {
